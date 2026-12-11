@@ -43,7 +43,7 @@ describe('replaceOriginalFile Plugin', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    root = await fsp.mkdtemp(path.join(os.tmpdir(), 'replace-original-'));
+    root = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'replace-original-')));
   });
 
   afterEach(async () => {
@@ -242,5 +242,269 @@ describe('replaceOriginalFile Plugin', () => {
 
     await expect(fsp.readFile(result.outputFileObj._id, 'utf8')).resolves.toBe('replacement');
     expect((await fsp.readdir(root)).filter((entry) => entry.startsWith('.mmh-'))).toEqual([]);
+  });
+
+  describe('validated-hash preconditions', () => {
+    const identity = async (filePath: string): Promise<string> => {
+      const stat = await fsp.stat(filePath, { bigint: true });
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+    };
+    const setup = async (sourceName = 'video.mp4', workingName = 'video.mkv') => {
+      const cacheDirectory = path.join(root, 'cache');
+      await fsp.mkdir(cacheDirectory, { recursive: true });
+      const sourcePath = path.join(root, sourceName);
+      const workingPath = path.join(cacheDirectory, workingName);
+      await fsp.writeFile(sourcePath, 'original');
+      await fsp.writeFile(workingPath, 'replacement');
+      const contract = {
+        schema: 'tdarr/file-replacement-preconditions/v1',
+        sourcePath,
+        sourceIdentity: await identity(sourcePath),
+        sourceSha256: digest('original'),
+        workingPath,
+        workingSha256: digest('replacement'),
+        destinationPath: path.join(root, `${path.parse(sourceName).name}${path.extname(workingName)}`),
+      };
+      return { sourcePath, workingPath, contract };
+    };
+    const argsFor = (
+      sourcePath: string,
+      workingPath: string,
+      user: Record<string, string>,
+    ): IpluginInputArgs => ({
+      inputs: {},
+      variables: { user },
+      inputFileObj: { _id: workingPath, file_size: 11 },
+      originalLibraryFile: { _id: sourcePath, file_size: 8 },
+      jobLog: jest.fn(),
+    } as unknown as IpluginInputArgs);
+    const artifacts = async () => (await fsp.readdir(root)).filter((entry) => entry.startsWith('.mmh-'));
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('publishes a changed extension, retains nothing, and emits locate markers', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+
+      const result = await plugin(args);
+
+      expect(result.outputFileObj._id).toBe(contract.destinationPath);
+      await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('replacement');
+      await expect(fsp.lstat(sourcePath)).rejects.toThrow('ENOENT');
+      expect(await artifacts()).toEqual([]);
+      const logs = (args.jobLog as jest.Mock).mock.calls.map((call) => String(call[0]));
+      expect(logs.findIndex((line) => line.startsWith('MMH_REPLACEMENT_CONTEXT ')))
+        .toBeLessThan(logs.findIndex((line) => line.startsWith('MMH_REPLACEMENT_PUBLISHED ')));
+      const context = JSON.parse(logs.find((line) => line.startsWith('MMH_REPLACEMENT_CONTEXT '))!.split(' ').slice(1).join(' '));
+      expect(context.journalPath).toBe(args.variables.user.replaceJournal);
+      const outcome = JSON.parse(args.variables.user.replaceResult);
+      expect(outcome).toMatchObject({ destinationPath: contract.destinationPath, sha256: digest('replacement') });
+      expect(outcome.identity).toBe(await identity(contract.destinationPath));
+    });
+
+    it('publishes in place for the same extension', async () => {
+      const { sourcePath, workingPath, contract } = await setup('movie.mkv', 'movie.mkv');
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+
+      await plugin(args);
+
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('replacement');
+      expect(await artifacts()).toEqual([]);
+    });
+
+    it('rejects both contracts, malformed contracts, and absent user variables safely', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const both = argsFor(sourcePath, workingPath, {
+        replacePreconditions: JSON.stringify(contract), replaceOwnership: '{}',
+      });
+      await expect(plugin(both)).rejects.toThrow('mutually exclusive');
+      for (const broken of [
+        '{not json', JSON.stringify({ ...contract, sourceSha256: 'ABC' }),
+        JSON.stringify({ ...contract, sourcePath: 'relative.mp4' }),
+        JSON.stringify({ ...contract, workingPath: `${root}/cache/../cache/video.mkv` }),
+        JSON.stringify({ ...contract, destinationPath: path.join(root, 'other.mkv') }),
+        JSON.stringify({ ...contract, sourceIdentity: 'x' }),
+      ]) {
+        await expect(plugin(argsFor(sourcePath, workingPath, { replacePreconditions: broken }))).rejects.toThrow('RECOVERY_REQUIRED');
+      }
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+      expect(await artifacts()).toEqual([]);
+    });
+
+    it('initializes absent user variables for a contract-free standalone replacement', async () => {
+      const { sourcePath, workingPath } = await setup();
+      const bare = { ...argsFor(sourcePath, workingPath, {}), variables: undefined } as unknown as IpluginInputArgs;
+
+      const result = await plugin(bare);
+
+      await expect(fsp.readFile(result.outputFileObj._id, 'utf8')).resolves.toBe('replacement');
+    });
+
+    it('refuses same-path aliases even when the file looks unchanged', async () => {
+      const { sourcePath, contract } = await setup();
+      const aliased = { ...contract, workingPath: sourcePath, destinationPath: sourcePath };
+      const args = argsFor(sourcePath, sourcePath, { replacePreconditions: JSON.stringify(aliased) });
+      args.inputFileObj.file_size = args.originalLibraryFile.file_size;
+      await expect(plugin(args)).rejects.toThrow('alias');
+    });
+
+    it('refuses same-size byte changes, new inodes, and changed candidates', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const run = () => plugin(argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) }));
+
+      await fsp.writeFile(sourcePath, 'ORIGINAL');
+      await expect(run()).rejects.toThrow('RECOVERY_REQUIRED');
+
+      await fsp.writeFile(sourcePath, 'original');
+      await fsp.unlink(sourcePath);
+      await fsp.writeFile(sourcePath, 'original');
+      await expect(run()).rejects.toThrow('identity drift');
+
+      const fresh = await setup('fresh.mp4', 'fresh.mkv');
+      await fsp.writeFile(fresh.workingPath, 'REPLACEMEN');
+      await expect(plugin(argsFor(fresh.sourcePath, fresh.workingPath, {
+        replacePreconditions: JSON.stringify(fresh.contract),
+      }))).rejects.toThrow('drifted');
+      await expect(fsp.readFile(fresh.sourcePath, 'utf8')).resolves.toBe('original');
+    });
+
+    it('refuses a missing guarded source and symlinked parents', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      await fsp.unlink(sourcePath);
+      await expect(plugin(argsFor(sourcePath, workingPath, {
+        replacePreconditions: JSON.stringify(contract),
+      }))).rejects.toThrow('RECOVERY_REQUIRED');
+
+      const real = path.join(root, 'real');
+      await fsp.mkdir(real);
+      await fsp.symlink(real, path.join(root, 'link'));
+      const linkedSource = path.join(root, 'link', 'a.mp4');
+      await fsp.writeFile(linkedSource, 'original');
+      const linked = {
+        ...contract,
+        sourcePath: linkedSource,
+        sourceIdentity: await identity(linkedSource),
+        destinationPath: path.join(root, 'link', 'a.mkv'),
+      };
+      await expect(plugin(argsFor(linkedSource, workingPath, {
+        replacePreconditions: JSON.stringify(linked),
+      }))).rejects.toThrow('symlinked');
+    });
+
+    it('preserves a late original-path arrival without deleting the aside', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const realRename = fsp.rename.bind(fsp);
+      jest.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+        await realRename(from, to);
+        if (from === sourcePath) await fsp.writeFile(sourcePath, 'new import');
+      });
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+
+      await expect(plugin(args)).rejects.toThrow('late arrival');
+
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('new import');
+      await expect(fsp.lstat(contract.destinationPath)).rejects.toThrow('ENOENT');
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+      const journal = JSON.parse(await fsp.readFile(path.join(root, privateName, 'replacement.json'), 'utf8'));
+      expect(journal.actions.some((action: Record<string, unknown>) => action.state === 'late-original-arrival')).toBe(true);
+    });
+
+    it('keeps an occupying destination arrival and restores the original', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const realRename = fsp.rename.bind(fsp);
+      jest.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+        await realRename(from, to);
+        if (from === sourcePath) await fsp.writeFile(contract.destinationPath, 'other arrival');
+      });
+
+      await expect(plugin(argsFor(sourcePath, workingPath, {
+        replacePreconditions: JSON.stringify(contract),
+      }))).rejects.toThrow();
+
+      await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('other arrival');
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+    });
+
+    it('treats a source swapped just before the aside move as unexpected and restores it', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const realLink = fsp.link.bind(fsp);
+      jest.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+        await realLink(from, to);
+        if (String(to).endsWith(`${path.sep}stage`)) {
+          await fsp.unlink(sourcePath);
+          await fsp.writeFile(sourcePath, 'swapped!');
+        }
+      });
+
+      await expect(plugin(argsFor(sourcePath, workingPath, {
+        replacePreconditions: JSON.stringify(contract),
+      }))).rejects.toThrow('identity');
+
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('swapped!');
+      await expect(fsp.lstat(contract.destinationPath)).rejects.toThrow('ENOENT');
+    });
+
+    it('refuses empty and null contracts instead of falling back to an unguarded replace', async () => {
+      const { sourcePath, workingPath } = await setup();
+      for (const broken of ['', 'null', '[]']) {
+        await expect(plugin(argsFor(sourcePath, workingPath, { replacePreconditions: broken })))
+          .rejects.toThrow('RECOVERY_REQUIRED');
+      }
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+    });
+
+    it('preserves the aside when an original-path arrival lands after publish', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+      (args.jobLog as jest.Mock).mockImplementation((line: string) => {
+        if (String(line).startsWith('MMH_REPLACEMENT_PUBLISHED ')) require('fs').writeFileSync(sourcePath, 'late import');
+      });
+
+      await expect(plugin(args)).rejects.toThrow('late arrival');
+
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('late import');
+      await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('replacement');
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+      expect(args.variables.user.replaceResult).toBeUndefined();
+    });
+
+    it('preserves the aside when a different file replaces the destination after publish', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+      (args.jobLog as jest.Mock).mockImplementation((line: string) => {
+        if (String(line).startsWith('MMH_REPLACEMENT_PUBLISHED ')) {
+          const fs = require('fs');
+          fs.unlinkSync(contract.destinationPath);
+          fs.writeFileSync(contract.destinationPath, 'replacement'); // same bytes, new inode
+        }
+      });
+
+      await expect(plugin(args)).rejects.toThrow('destination changed');
+
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+    });
+
+    it('preserves the original when the published destination changes before retirement', async () => {
+      const { sourcePath, workingPath, contract } = await setup('movie.mkv', 'movie.mkv');
+      const realLink = fsp.link.bind(fsp);
+      jest.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+        await realLink(from, to);
+        if (to === contract.destinationPath) {
+          await fsp.unlink(contract.destinationPath);
+          await fsp.writeFile(contract.destinationPath, 'someone else');
+        }
+      });
+
+      await expect(plugin(argsFor(sourcePath, workingPath, {
+        replacePreconditions: JSON.stringify(contract),
+      }))).rejects.toThrow('RECOVERY_REQUIRED');
+
+      await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('someone else');
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+    });
   });
 });
