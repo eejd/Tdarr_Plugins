@@ -319,7 +319,7 @@ var hashStable = function (filePath, expectedIdentity) { return __awaiter(void 0
 }); };
 var preconditionsFrom = function (args) {
     var raw = args.variables.user.replacePreconditions;
-    if (!raw)
+    if (raw === undefined)
         return undefined;
     var parsed;
     try {
@@ -327,6 +327,9 @@ var preconditionsFrom = function (args) {
     }
     catch (_a) {
         refuse('replacePreconditions is not JSON');
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        refuse('replacePreconditions is not an object');
     }
     var value = parsed;
     var paths = [value.sourcePath, value.workingPath, value.destinationPath];
@@ -475,25 +478,25 @@ var recoveryConflict = function (args, journalPath, journal, detail, message) { 
     });
 }); };
 var safeReplace = function (args, ownership, preconditions) { return __awaiter(void 0, void 0, Promise, function () {
-    var guarded, sourcePath, workingPath, extension, destinationPath, originalExists, sourceHash, _a, _b, workingHash, _c, _d, _e, _f, privatePath, stagePath, asidePath, journalPath, journal, _g, movedHash, movedIdentityBad, _h, restored, _j, error_7, restored, published, _k, _l;
-    var _m;
-    var _o, _p, _q, _r, _s, _t, _u, _v;
-    return __generator(this, function (_w) {
-        switch (_w.label) {
+    var guarded, sourcePath, workingPath, extension, destinationPath, originalExists, sourceHash, _a, _b, workingHash, _c, _d, _e, _f, privatePath, stagePath, asidePath, journalPath, journal, _g, movedHash, movedIdentityBad, _h, restored, _j, error_7, restored, published, _k, _l, destinationChanged, _m, _o;
+    var _p;
+    var _q, _r, _s, _t, _u, _v, _w, _x;
+    return __generator(this, function (_y) {
+        switch (_y.label) {
             case 0:
                 guarded = ownership !== null && ownership !== void 0 ? ownership : preconditions;
-                sourcePath = (_o = guarded === null || guarded === void 0 ? void 0 : guarded.sourcePath) !== null && _o !== void 0 ? _o : args.originalLibraryFile._id;
-                workingPath = (_p = guarded === null || guarded === void 0 ? void 0 : guarded.workingPath) !== null && _p !== void 0 ? _p : args.inputFileObj._id;
+                sourcePath = (_q = guarded === null || guarded === void 0 ? void 0 : guarded.sourcePath) !== null && _q !== void 0 ? _q : args.originalLibraryFile._id;
+                workingPath = (_r = guarded === null || guarded === void 0 ? void 0 : guarded.workingPath) !== null && _r !== void 0 ? _r : args.inputFileObj._id;
                 extension = path_1.default.extname(args.inputFileObj._id);
-                destinationPath = (_q = guarded === null || guarded === void 0 ? void 0 : guarded.destinationPath) !== null && _q !== void 0 ? _q : path_1.default.join(path_1.default.dirname(sourcePath), "".concat(path_1.default.basename(args.inputFileObj._id, extension)).concat(extension));
+                destinationPath = (_s = guarded === null || guarded === void 0 ? void 0 : guarded.destinationPath) !== null && _s !== void 0 ? _s : path_1.default.join(path_1.default.dirname(sourcePath), "".concat(path_1.default.basename(args.inputFileObj._id, extension)).concat(extension));
                 if (!preconditions) return [3 /*break*/, 2];
                 return [4 /*yield*/, checkPreconditionContext(args, preconditions)];
             case 1:
-                _w.sent();
-                _w.label = 2;
+                _y.sent();
+                _y.label = 2;
             case 2: return [4 /*yield*/, exists(sourcePath)];
             case 3:
-                originalExists = _w.sent();
+                originalExists = _y.sent();
                 if (path_1.default.dirname(destinationPath) !== path_1.default.dirname(sourcePath))
                     refuse('destination must be a sibling of the original');
                 if (guarded && !originalExists)
@@ -501,45 +504,45 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                 if (!originalExists) return [3 /*break*/, 5];
                 return [4 /*yield*/, assertRegularFile(sourcePath)];
             case 4:
-                _w.sent();
-                _w.label = 5;
+                _y.sent();
+                _y.label = 5;
             case 5: return [4 /*yield*/, assertRegularFile(workingPath)];
             case 6:
-                _w.sent();
+                _y.sent();
                 if (!originalExists) return [3 /*break*/, 10];
-                if (!((_s = (_r = ownership === null || ownership === void 0 ? void 0 : ownership.sourceSha256) !== null && _r !== void 0 ? _r : preconditions === null || preconditions === void 0 ? void 0 : preconditions.sourceSha256) !== null && _s !== void 0)) return [3 /*break*/, 7];
-                _b = _s;
+                if (!((_u = (_t = ownership === null || ownership === void 0 ? void 0 : ownership.sourceSha256) !== null && _t !== void 0 ? _t : preconditions === null || preconditions === void 0 ? void 0 : preconditions.sourceSha256) !== null && _u !== void 0)) return [3 /*break*/, 7];
+                _b = _u;
                 return [3 /*break*/, 9];
             case 7: return [4 /*yield*/, sha256(sourcePath)];
             case 8:
-                _b = _w.sent();
-                _w.label = 9;
+                _b = _y.sent();
+                _y.label = 9;
             case 9:
                 _a = (_b);
                 return [3 /*break*/, 11];
             case 10:
                 _a = undefined;
-                _w.label = 11;
+                _y.label = 11;
             case 11:
                 sourceHash = _a;
-                if (!((_u = (_t = ownership === null || ownership === void 0 ? void 0 : ownership.workingSha256) !== null && _t !== void 0 ? _t : preconditions === null || preconditions === void 0 ? void 0 : preconditions.workingSha256) !== null && _u !== void 0)) return [3 /*break*/, 12];
-                _c = _u;
+                if (!((_w = (_v = ownership === null || ownership === void 0 ? void 0 : ownership.workingSha256) !== null && _v !== void 0 ? _v : preconditions === null || preconditions === void 0 ? void 0 : preconditions.workingSha256) !== null && _w !== void 0)) return [3 /*break*/, 12];
+                _c = _w;
                 return [3 /*break*/, 14];
             case 12: return [4 /*yield*/, sha256(workingPath)];
             case 13:
-                _c = _w.sent();
-                _w.label = 14;
+                _c = _y.sent();
+                _y.label = 14;
             case 14:
                 workingHash = _c;
                 if (!preconditions) return [3 /*break*/, 18];
                 return [4 /*yield*/, hashStable(sourcePath, preconditions.sourceIdentity)];
             case 15:
-                _d = (_w.sent()) !== sourceHash;
+                _d = (_y.sent()) !== sourceHash;
                 if (_d) return [3 /*break*/, 17];
                 return [4 /*yield*/, hashStable(workingPath)];
             case 16:
-                _d = (_w.sent()) !== workingHash;
-                _w.label = 17;
+                _d = (_y.sent()) !== workingHash;
+                _y.label = 17;
             case 17:
                 if (_d) {
                     refuse('source or working file drifted before staging');
@@ -550,38 +553,38 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                 if (!_f) return [3 /*break*/, 20];
                 return [4 /*yield*/, sha256(sourcePath)];
             case 19:
-                _f = (_w.sent()) !== sourceHash;
-                _w.label = 20;
+                _f = (_y.sent()) !== sourceHash;
+                _y.label = 20;
             case 20:
                 _e = (_f);
                 if (_e) return [3 /*break*/, 22];
                 return [4 /*yield*/, sha256(workingPath)];
             case 21:
-                _e = (_w.sent()) !== workingHash;
-                _w.label = 22;
+                _e = (_y.sent()) !== workingHash;
+                _y.label = 22;
             case 22:
                 if (_e) {
                     refuse('source or working file drifted before staging');
                 }
-                _w.label = 23;
+                _y.label = 23;
             case 23:
                 if (!(destinationPath !== sourcePath)) return [3 /*break*/, 25];
                 return [4 /*yield*/, assertAbsent(destinationPath)];
             case 24:
-                _w.sent();
-                _w.label = 25;
+                _y.sent();
+                _y.label = 25;
             case 25:
                 if (!ownership) return [3 /*break*/, 27];
                 return [4 /*yield*/, assertJournalTarget(ownership.journalPath)];
             case 26:
-                _w.sent();
-                _w.label = 27;
+                _y.sent();
+                _y.label = 27;
             case 27: return [4 /*yield*/, privateDirectory(sourcePath, ownership)];
             case 28:
-                privatePath = _w.sent();
+                privatePath = _y.sent();
                 stagePath = path_1.default.join(privatePath, 'stage');
                 asidePath = path_1.default.join(privatePath, 'original');
-                journalPath = (_v = ownership === null || ownership === void 0 ? void 0 : ownership.journalPath) !== null && _v !== void 0 ? _v : path_1.default.join(privatePath, 'replacement.json');
+                journalPath = (_x = ownership === null || ownership === void 0 ? void 0 : ownership.journalPath) !== null && _x !== void 0 ? _x : path_1.default.join(privatePath, 'replacement.json');
                 journal = { schema: 'tdarr/file-replacement-journal/v1', actions: [] };
                 if (preconditions) {
                     // Locate-before-mutate: the journal path is recorded before the first source mutation.
@@ -601,24 +604,24 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                         operation: 'stage', sourcePath: workingPath, destinationPath: stagePath, expectedHash: workingHash, state: 'intent',
                     })];
             case 29:
-                _w.sent();
+                _y.sent();
                 return [4 /*yield*/, stageExclusive(workingPath, stagePath)];
             case 30:
-                _w.sent();
+                _y.sent();
                 return [4 /*yield*/, sha256(stagePath)];
             case 31:
-                if ((_w.sent()) !== workingHash)
+                if ((_y.sent()) !== workingHash)
                     refuse('staged output hash mismatch');
                 return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'stage', destinationPath: stagePath, state: 'complete' })];
             case 32:
-                _w.sent();
+                _y.sent();
                 if (!sourceHash) return [3 /*break*/, 44];
                 _g = preconditions;
                 if (!_g) return [3 /*break*/, 34];
                 return [4 /*yield*/, identityOf(sourcePath)];
             case 33:
-                _g = (_w.sent()) !== preconditions.sourceIdentity;
-                _w.label = 34;
+                _g = (_y.sent()) !== preconditions.sourceIdentity;
+                _y.label = 34;
             case 34:
                 if (_g) {
                     refuse('source identity changed before it was moved aside');
@@ -629,19 +632,19 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                         destinationPath: asidePath, expectedHash: sourceHash, state: 'intent',
                     })];
             case 35:
-                _w.sent();
+                _y.sent();
                 return [4 /*yield*/, fs_1.promises.rename(sourcePath, asidePath)];
             case 36:
-                _w.sent();
+                _y.sent();
                 return [4 /*yield*/, sha256(asidePath)];
             case 37:
-                movedHash = _w.sent();
+                movedHash = _y.sent();
                 _h = preconditions !== undefined;
                 if (!_h) return [3 /*break*/, 39];
                 return [4 /*yield*/, identityOf(asidePath)];
             case 38:
-                _h = (_w.sent()) !== preconditions.sourceIdentity;
-                _w.label = 39;
+                _h = (_y.sent()) !== preconditions.sourceIdentity;
+                _y.label = 39;
             case 39:
                 movedIdentityBad = _h;
                 if (!(movedHash !== sourceHash || movedIdentityBad)) return [3 /*break*/, 42];
@@ -649,25 +652,25 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                         operation: 'aside', destinationPath: asidePath, actualHash: movedHash, state: 'unexpected',
                     })];
             case 40:
-                _w.sent();
+                _y.sent();
                 return [4 /*yield*/, restoreNoClobber(asidePath, sourcePath, movedHash, journalPath, journal, 'restore')];
             case 41:
-                restored = _w.sent();
+                restored = _y.sent();
                 if (!restored)
                     args.jobLog("RECOVERY_REQUIRED: unexpected bytes preserved at ".concat(asidePath));
                 refuse("unexpected bytes moved aside to ".concat(asidePath));
-                _w.label = 42;
+                _y.label = 42;
             case 42: return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'aside', destinationPath: asidePath, state: 'complete' })];
             case 43:
-                _w.sent();
-                _w.label = 44;
+                _y.sent();
+                _y.label = 44;
             case 44:
                 _j = preconditions && sourcePath !== destinationPath;
                 if (!_j) return [3 /*break*/, 46];
                 return [4 /*yield*/, exists(sourcePath)];
             case 45:
-                _j = (_w.sent());
-                _w.label = 46;
+                _j = (_y.sent());
+                _y.label = 46;
             case 46:
                 if (!_j) return [3 /*break*/, 48];
                 return [4 /*yield*/, recoveryConflict(args, journalPath, journal, {
@@ -677,35 +680,35 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                         state: 'late-original-arrival',
                     }, "late arrival at ".concat(sourcePath, "; original preserved at ").concat(asidePath))];
             case 47:
-                _w.sent();
-                _w.label = 48;
+                _y.sent();
+                _y.label = 48;
             case 48: return [4 /*yield*/, appendJournal(journalPath, journal, {
                     operation: 'publish', sourcePath: stagePath,
                     destinationPath: destinationPath,
                     expectedHash: workingHash, state: 'intent',
                 })];
             case 49:
-                _w.sent();
-                _w.label = 50;
+                _y.sent();
+                _y.label = 50;
             case 50:
-                _w.trys.push([50, 52, , 57]);
+                _y.trys.push([50, 52, , 57]);
                 return [4 /*yield*/, fs_1.promises.link(stagePath, destinationPath)];
             case 51:
-                _w.sent();
+                _y.sent();
                 return [3 /*break*/, 57];
             case 52:
-                error_7 = _w.sent();
+                error_7 = _y.sent();
                 return [4 /*yield*/, appendJournal(journalPath, journal, {
                         operation: 'publish',
                         destinationPath: destinationPath,
                         state: errorCode(error_7) === 'EEXIST' ? 'occupied' : 'failed', error: String(error_7),
                     })];
             case 53:
-                _w.sent();
+                _y.sent();
                 if (!sourceHash) return [3 /*break*/, 56];
                 return [4 /*yield*/, restoreNoClobber(asidePath, sourcePath, sourceHash, journalPath, journal, 'rollback')];
             case 54:
-                restored = _w.sent();
+                restored = _y.sent();
                 if (!!restored) return [3 /*break*/, 56];
                 return [4 /*yield*/, appendJournal(journalPath, journal, {
                         operation: 'recovery-required',
@@ -715,100 +718,118 @@ var safeReplace = function (args, ownership, preconditions) { return __awaiter(v
                         state: 'preserved-both-occupants',
                     })];
             case 55:
-                _w.sent();
+                _y.sent();
                 args.jobLog("RECOVERY_REQUIRED: publish occupant at ".concat(destinationPath, "; original occupant at ").concat(sourcePath, "; aside preserved at ").concat(asidePath));
                 refuse("publish and rollback occupants preserved at ".concat(destinationPath, ", ").concat(sourcePath, ", and ").concat(asidePath));
-                _w.label = 56;
+                _y.label = 56;
             case 56: throw error_7;
             case 57: return [4 /*yield*/, sha256(destinationPath)];
             case 58:
-                if ((_w.sent()) !== workingHash)
+                if ((_y.sent()) !== workingHash)
                     refuse("published output hash mismatch at ".concat(destinationPath));
                 return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'publish', destinationPath: destinationPath, state: 'complete' })];
             case 59:
-                _w.sent();
-                if (!preconditions) return [3 /*break*/, 68];
-                _m = {
+                _y.sent();
+                if (!preconditions) return [3 /*break*/, 61];
+                _p = {
                     schema: 'tdarr/file-replacement-result/v1',
                     destinationPath: destinationPath
                 };
                 return [4 /*yield*/, identityOf(destinationPath)];
             case 60:
-                published = (_m.identity = _w.sent(),
-                    _m.sha256 = workingHash,
-                    _m);
-                args.jobLog("MMH_REPLACEMENT_PUBLISHED ".concat(JSON.stringify(published)));
-                _k = sourcePath !== destinationPath;
-                if (!_k) return [3 /*break*/, 62];
-                return [4 /*yield*/, exists(sourcePath)];
+                _k = (_p.identity = _y.sent(),
+                    _p.sha256 = workingHash,
+                    _p);
+                return [3 /*break*/, 62];
             case 61:
-                _k = (_w.sent());
-                _w.label = 62;
+                _k = undefined;
+                _y.label = 62;
             case 62:
-                if (!_k) return [3 /*break*/, 64];
-                return [4 /*yield*/, recoveryConflict(args, journalPath, journal, {
-                        sourcePath: sourcePath,
-                        destinationPath: destinationPath,
-                        asidePath: asidePath,
-                        state: 'late-original-arrival-after-publish',
-                    }, "late arrival at ".concat(sourcePath, "; original preserved at ").concat(asidePath))];
+                published = _k;
+                if (published)
+                    args.jobLog("MMH_REPLACEMENT_PUBLISHED ".concat(JSON.stringify(published)));
+                if (!ownership) return [3 /*break*/, 64];
+                return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'retain', destinationPath: asidePath, state: 'complete' })];
             case 63:
-                _w.sent();
-                _w.label = 64;
-            case 64: return [4 /*yield*/, sha256(destinationPath)];
+                _y.sent();
+                return [3 /*break*/, 83];
+            case 64:
+                _l = sourceHash;
+                if (!_l) return [3 /*break*/, 66];
+                return [4 /*yield*/, sha256(asidePath)];
             case 65:
-                if (!((_w.sent()) !== workingHash)) return [3 /*break*/, 67];
+                _l = (_y.sent()) !== sourceHash;
+                _y.label = 66;
+            case 66:
+                // Long reads first; the cheap name/identity checks run immediately before the aside is deleted.
+                if (_l)
+                    refuse("standalone aside drifted at ".concat(asidePath));
+                return [4 /*yield*/, sha256(stagePath)];
+            case 67:
+                if ((_y.sent()) !== workingHash)
+                    refuse("standalone stage drifted at ".concat(stagePath));
+                if (!published) return [3 /*break*/, 76];
+                return [4 /*yield*/, sha256(destinationPath)];
+            case 68:
+                destinationChanged = (_y.sent()) !== workingHash;
+                _m = destinationChanged;
+                if (_m) return [3 /*break*/, 70];
+                return [4 /*yield*/, identityOf(destinationPath)];
+            case 69:
+                _m = (_y.sent()) !== published.identity;
+                _y.label = 70;
+            case 70:
+                if (!_m) return [3 /*break*/, 72];
                 return [4 /*yield*/, recoveryConflict(args, journalPath, journal, {
                         sourcePath: sourcePath,
                         destinationPath: destinationPath,
                         asidePath: asidePath,
                         state: 'destination-changed',
                     }, "destination changed after publish at ".concat(destinationPath, "; original preserved at ").concat(asidePath))];
-            case 66:
-                _w.sent();
-                _w.label = 67;
-            case 67:
-                args.variables.user.replaceResult = JSON.stringify(published);
-                _w.label = 68;
-            case 68:
-                if (!ownership) return [3 /*break*/, 70];
-                return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'retain', destinationPath: asidePath, state: 'complete' })];
-            case 69:
-                _w.sent();
-                return [3 /*break*/, 80];
-            case 70:
-                _l = sourceHash;
-                if (!_l) return [3 /*break*/, 72];
-                return [4 /*yield*/, sha256(asidePath)];
             case 71:
-                _l = (_w.sent()) !== sourceHash;
-                _w.label = 72;
+                _y.sent();
+                _y.label = 72;
             case 72:
-                if (_l)
-                    refuse("standalone aside drifted at ".concat(asidePath));
-                if (!sourceHash) return [3 /*break*/, 74];
-                return [4 /*yield*/, fs_1.promises.unlink(asidePath)];
+                _o = sourcePath !== destinationPath;
+                if (!_o) return [3 /*break*/, 74];
+                return [4 /*yield*/, exists(sourcePath)];
             case 73:
-                _w.sent();
-                _w.label = 74;
-            case 74: return [4 /*yield*/, sha256(stagePath)];
+                _o = (_y.sent());
+                _y.label = 74;
+            case 74:
+                if (!_o) return [3 /*break*/, 76];
+                return [4 /*yield*/, recoveryConflict(args, journalPath, journal, {
+                        sourcePath: sourcePath,
+                        destinationPath: destinationPath,
+                        asidePath: asidePath,
+                        state: 'late-original-arrival-after-publish',
+                    }, "late arrival at ".concat(sourcePath, "; original preserved at ").concat(asidePath))];
             case 75:
-                if ((_w.sent()) !== workingHash)
-                    refuse("standalone stage drifted at ".concat(stagePath));
-                return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'retire', destinationPath: privatePath, state: 'complete' })];
+                _y.sent();
+                _y.label = 76;
             case 76:
-                _w.sent();
-                return [4 /*yield*/, fs_1.promises.unlink(stagePath)];
+                if (!sourceHash) return [3 /*break*/, 78];
+                return [4 /*yield*/, fs_1.promises.unlink(asidePath)];
             case 77:
-                _w.sent();
-                return [4 /*yield*/, fs_1.promises.unlink(journalPath)];
-            case 78:
-                _w.sent();
-                return [4 /*yield*/, fs_1.promises.rmdir(privatePath)];
+                _y.sent();
+                _y.label = 78;
+            case 78: return [4 /*yield*/, appendJournal(journalPath, journal, { operation: 'retire', destinationPath: privatePath, state: 'complete' })];
             case 79:
-                _w.sent();
-                _w.label = 80;
-            case 80: return [2 /*return*/, destinationPath];
+                _y.sent();
+                return [4 /*yield*/, fs_1.promises.unlink(stagePath)];
+            case 80:
+                _y.sent();
+                return [4 /*yield*/, fs_1.promises.unlink(journalPath)];
+            case 81:
+                _y.sent();
+                return [4 /*yield*/, fs_1.promises.rmdir(privatePath)];
+            case 82:
+                _y.sent();
+                _y.label = 83;
+            case 83:
+                if (published)
+                    args.variables.user.replaceResult = JSON.stringify(published);
+                return [2 /*return*/, destinationPath];
         }
     });
 }); };

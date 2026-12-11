@@ -195,12 +195,15 @@ const hashStable = async (filePath: string, expectedIdentity?: string): Promise<
 
 const preconditionsFrom = (args: IpluginInputArgs): IReplacePreconditions | undefined => {
   const raw = args.variables.user.replacePreconditions;
-  if (!raw) return undefined;
+  if (raw === undefined) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     refuse('replacePreconditions is not JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    refuse('replacePreconditions is not an object');
   }
   const value = parsed as Partial<IReplacePreconditions>;
   const paths = [value.sourcePath, value.workingPath, value.destinationPath];
@@ -412,39 +415,41 @@ const safeReplace = async (
   if (await sha256(destinationPath) !== workingHash) refuse(`published output hash mismatch at ${destinationPath}`);
   await appendJournal(journalPath, journal, { operation: 'publish', destinationPath, state: 'complete' });
 
-  if (preconditions) {
-    const published = {
-      schema: 'tdarr/file-replacement-result/v1',
-      destinationPath,
-      identity: await identityOf(destinationPath),
-      sha256: workingHash,
-    };
-    args.jobLog(`MMH_REPLACEMENT_PUBLISHED ${JSON.stringify(published)}`);
-    // A concurrent arrival wins: preserve every occupant instead of deleting the aside.
-    if (sourcePath !== destinationPath && await exists(sourcePath)) {
-      await recoveryConflict(args, journalPath, journal, {
-        sourcePath, destinationPath, asidePath, state: 'late-original-arrival-after-publish',
-      }, `late arrival at ${sourcePath}; original preserved at ${asidePath}`);
-    }
-    if (await sha256(destinationPath) !== workingHash) {
-      await recoveryConflict(args, journalPath, journal, {
-        sourcePath, destinationPath, asidePath, state: 'destination-changed',
-      }, `destination changed after publish at ${destinationPath}; original preserved at ${asidePath}`);
-    }
-    args.variables.user.replaceResult = JSON.stringify(published);
-  }
+  const published = preconditions ? {
+    schema: 'tdarr/file-replacement-result/v1',
+    destinationPath,
+    identity: await identityOf(destinationPath),
+    sha256: workingHash,
+  } : undefined;
+  if (published) args.jobLog(`MMH_REPLACEMENT_PUBLISHED ${JSON.stringify(published)}`);
 
   if (ownership) {
     await appendJournal(journalPath, journal, { operation: 'retain', destinationPath: asidePath, state: 'complete' });
   } else {
+    // Long reads first; the cheap name/identity checks run immediately before the aside is deleted.
     if (sourceHash && await sha256(asidePath) !== sourceHash) refuse(`standalone aside drifted at ${asidePath}`);
-    if (sourceHash) await fsp.unlink(asidePath);
     if (await sha256(stagePath) !== workingHash) refuse(`standalone stage drifted at ${stagePath}`);
+    if (published) {
+      const destinationChanged = await sha256(destinationPath) !== workingHash;
+      // A concurrent arrival wins: preserve every occupant instead of deleting the aside.
+      if (destinationChanged || await identityOf(destinationPath) !== published.identity) {
+        await recoveryConflict(args, journalPath, journal, {
+          sourcePath, destinationPath, asidePath, state: 'destination-changed',
+        }, `destination changed after publish at ${destinationPath}; original preserved at ${asidePath}`);
+      }
+      if (sourcePath !== destinationPath && await exists(sourcePath)) {
+        await recoveryConflict(args, journalPath, journal, {
+          sourcePath, destinationPath, asidePath, state: 'late-original-arrival-after-publish',
+        }, `late arrival at ${sourcePath}; original preserved at ${asidePath}`);
+      }
+    }
+    if (sourceHash) await fsp.unlink(asidePath);
     await appendJournal(journalPath, journal, { operation: 'retire', destinationPath: privatePath, state: 'complete' });
     await fsp.unlink(stagePath);
     await fsp.unlink(journalPath);
     await fsp.rmdir(privatePath);
   }
+  if (published) args.variables.user.replaceResult = JSON.stringify(published);
   return destinationPath;
 };
 

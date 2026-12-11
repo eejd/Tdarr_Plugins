@@ -445,6 +445,48 @@ describe('replaceOriginalFile Plugin', () => {
       await expect(fsp.lstat(contract.destinationPath)).rejects.toThrow('ENOENT');
     });
 
+    it('refuses empty and null contracts instead of falling back to an unguarded replace', async () => {
+      const { sourcePath, workingPath } = await setup();
+      for (const broken of ['', 'null', '[]']) {
+        await expect(plugin(argsFor(sourcePath, workingPath, { replacePreconditions: broken })))
+          .rejects.toThrow('RECOVERY_REQUIRED');
+      }
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+    });
+
+    it('preserves the aside when an original-path arrival lands after publish', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+      (args.jobLog as jest.Mock).mockImplementation((line: string) => {
+        if (String(line).startsWith('MMH_REPLACEMENT_PUBLISHED ')) require('fs').writeFileSync(sourcePath, 'late import');
+      });
+
+      await expect(plugin(args)).rejects.toThrow('late arrival');
+
+      await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('late import');
+      await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('replacement');
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+      expect(args.variables.user.replaceResult).toBeUndefined();
+    });
+
+    it('preserves the aside when a different file replaces the destination after publish', async () => {
+      const { sourcePath, workingPath, contract } = await setup();
+      const args = argsFor(sourcePath, workingPath, { replacePreconditions: JSON.stringify(contract) });
+      (args.jobLog as jest.Mock).mockImplementation((line: string) => {
+        if (String(line).startsWith('MMH_REPLACEMENT_PUBLISHED ')) {
+          const fs = require('fs');
+          fs.unlinkSync(contract.destinationPath);
+          fs.writeFileSync(contract.destinationPath, 'replacement'); // same bytes, new inode
+        }
+      });
+
+      await expect(plugin(args)).rejects.toThrow('destination changed');
+
+      const [privateName] = await artifacts();
+      await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+    });
+
     it('preserves the original when the published destination changes before retirement', async () => {
       const { sourcePath, workingPath, contract } = await setup('movie.mkv', 'movie.mkv');
       const realLink = fsp.link.bind(fsp);
