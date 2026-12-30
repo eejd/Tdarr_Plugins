@@ -85,6 +85,41 @@ const assertAbsent = async (filePath: string): Promise<void> => {
     if (!isMissing(error)) throw error;
   }
 };
+// True when the two paths differ only in the ASCII case of the extension.
+const differsOnlyInExtensionCase = (sourcePath: string, destinationPath: string): boolean => {
+  const sourceExtension = path.extname(sourcePath);
+  const destinationExtension = path.extname(destinationPath);
+  return sourcePath !== destinationPath
+    && /^\.[A-Za-z0-9]+$/.test(sourceExtension)
+    && sourceExtension.toLowerCase() === destinationExtension.toLowerCase()
+    && sourcePath.slice(0, -sourceExtension.length) === destinationPath.slice(0, -destinationExtension.length);
+};
+
+// The identity and link count of the one regular file that both spellings resolve to, provided the
+// directory records `recordedPath` and not `aliasPath` (a case-insensitive volume); else undefined.
+const soleCaseAlias = async (
+  recordedPath: string,
+  aliasPath: string,
+): Promise<{ identity: string, links: number } | undefined> => {
+  let stats;
+  try {
+    stats = [
+      await fsp.lstat(recordedPath, { bigint: true }),
+      await fsp.lstat(aliasPath, { bigint: true }),
+    ];
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+  const [recorded, alias] = stats.map((stat) => (
+    stat.isFile() ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}` : undefined
+  ));
+  if (recorded === undefined || recorded !== alias) return undefined;
+  const names = await fsp.readdir(path.dirname(recordedPath));
+  if (!names.includes(path.basename(recordedPath)) || names.includes(path.basename(aliasPath))) return undefined;
+  return { identity: recorded, links: Number(stats[0].nlink) };
+};
+
 const assertJournalTarget = async (journalPath: string): Promise<void> => {
   try {
     await fsp.lstat(journalPath);
@@ -330,7 +365,11 @@ const safeReplace = async (
   } else if ((sourceHash && await sha256(sourcePath) !== sourceHash) || await sha256(workingPath) !== workingHash) {
     refuse('source or working file drifted before staging');
   }
-  if (destinationPath !== sourcePath) await assertAbsent(destinationPath);
+  // Only a validated-preconditions replacement may treat its own source as the "occupied" destination.
+  const caseAlias = preconditions !== undefined
+    && differsOnlyInExtensionCase(sourcePath, destinationPath)
+    && (await soleCaseAlias(sourcePath, destinationPath))?.links === 1;
+  if (destinationPath !== sourcePath && !caseAlias) await assertAbsent(destinationPath);
   if (ownership) await assertJournalTarget(ownership.journalPath);
 
   const privatePath = await privateDirectory(sourcePath, ownership);
@@ -437,7 +476,9 @@ const safeReplace = async (
           sourcePath, destinationPath, asidePath, state: 'destination-changed',
         }, `destination changed after publish at ${destinationPath}; original preserved at ${asidePath}`);
       }
-      if (sourcePath !== destinationPath && await exists(sourcePath)) {
+      // For a proven case alias the old spelling still resolves, but only to the file just published.
+      if (sourcePath !== destinationPath && await exists(sourcePath)
+        && !(caseAlias && (await soleCaseAlias(destinationPath, sourcePath))?.identity === published.identity)) {
         await recoveryConflict(args, journalPath, journal, {
           sourcePath, destinationPath, asidePath, state: 'late-original-arrival-after-publish',
         }, `late arrival at ${sourcePath}; original preserved at ${asidePath}`);
