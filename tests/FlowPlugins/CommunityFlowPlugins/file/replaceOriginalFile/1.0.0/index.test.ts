@@ -1,6 +1,8 @@
 /* eslint-disable import/first */
 import { createHash } from 'crypto';
-import { promises as fsp } from 'fs';
+import {
+  existsSync, mkdtempSync, promises as fsp, rmSync, writeFileSync,
+} from 'fs';
 import os from 'os';
 import path from 'path';
 import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
@@ -37,6 +39,19 @@ const replaceOwnership = (
   journalPath: path.join(root, 'journal.json'),
   retainOriginal: true,
 });
+
+// Run with TMPDIR on a case-insensitive and on a case-sensitive volume to cover both groups.
+const tmpFoldsCase = ((): boolean => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'case-probe-'));
+  try {
+    writeFileSync(path.join(directory, 'probe.A'), 'x');
+    return existsSync(path.join(directory, 'probe.a'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+})();
+const onFoldingVolume = tmpFoldsCase ? describe : describe.skip;
+const onExactVolume = tmpFoldsCase ? describe.skip : describe;
 
 describe('replaceOriginalFile Plugin', () => {
   let root: string;
@@ -505,6 +520,186 @@ describe('replaceOriginalFile Plugin', () => {
       await expect(fsp.readFile(contract.destinationPath, 'utf8')).resolves.toBe('someone else');
       const [privateName] = await artifacts();
       await expect(fsp.readFile(path.join(root, privateName, 'original'), 'utf8')).resolves.toBe('original');
+    });
+  });
+
+  describe('extension case-only replacement', () => {
+    const setup = async () => {
+      const cacheDirectory = path.join(root, 'cache');
+      await fsp.mkdir(cacheDirectory);
+      const sourcePath = path.join(root, 'movie.MKV');
+      const workingPath = path.join(cacheDirectory, 'movie.mkv');
+      const destinationPath = path.join(root, 'movie.mkv');
+      await fsp.writeFile(sourcePath, 'original');
+      await fsp.writeFile(workingPath, 'replacement');
+      const stat = await fsp.stat(sourcePath, { bigint: true });
+      const contract = {
+        schema: 'tdarr/file-replacement-preconditions/v1',
+        sourcePath,
+        sourceIdentity: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`,
+        sourceSha256: digest('original'),
+        workingPath,
+        workingSha256: digest('replacement'),
+        destinationPath,
+      };
+      const args = {
+        inputs: {},
+        variables: { user: { replacePreconditions: JSON.stringify(contract) } as Record<string, string> },
+        inputFileObj: { _id: workingPath, file_size: 11 },
+        originalLibraryFile: { _id: sourcePath, file_size: 8 },
+        jobLog: jest.fn(),
+      } as unknown as IpluginInputArgs;
+      return {
+        sourcePath, workingPath, destinationPath, args,
+      };
+    };
+    const media = async () => (await fsp.readdir(root)).filter((entry) => entry.startsWith('movie.')).sort();
+    const aside = async () => {
+      const [privateName] = (await fsp.readdir(root)).filter((entry) => entry.startsWith('.mmh-'));
+      return fsp.readFile(path.join(root, privateName, 'original'), 'utf8');
+    };
+    const afterPublish = (args: IpluginInputArgs, action: () => void) => {
+      (args.jobLog as jest.Mock).mockImplementation((line: string) => {
+        if (String(line).startsWith('MMH_REPLACEMENT_PUBLISHED ')) action();
+      });
+    };
+
+    onFoldingVolume('on a case-insensitive volume', () => {
+      beforeEach(async () => {
+        // Prove the volume aliases the two spellings before relying on it.
+        const probe = path.join(root, 'probe.MKV');
+        await fsp.writeFile(probe, 'x');
+        expect((await fsp.stat(path.join(root, 'probe.mkv'))).ino).toBe((await fsp.stat(probe)).ino);
+        await fsp.unlink(probe);
+      });
+
+      it('publishes only the new spelling and does not replace twice on resume', async () => {
+        const { destinationPath, args } = await setup();
+
+        await expect(plugin(args)).resolves.toMatchObject({ outputFileObj: { _id: destinationPath } });
+
+        expect(await media()).toEqual(['movie.mkv']);
+        expect((await fsp.readdir(root)).filter((entry) => entry.startsWith('.mmh-'))).toEqual([]);
+        expect(JSON.parse(args.variables.user.replaceResult).sha256).toBe(digest('replacement'));
+        await expect(plugin(args)).rejects.toThrow('identity drift');
+        expect(await media()).toEqual(['movie.mkv']);
+        await expect(fsp.readFile(destinationPath, 'utf8')).resolves.toBe('replacement');
+      });
+
+      it('does not relax the ownership path', async () => {
+        const { sourcePath, workingPath, destinationPath } = await setup();
+        await expect(plugin(makeArgs(sourcePath, workingPath, replaceOwnership(
+          sourcePath, workingPath, destinationPath, root,
+        )))).rejects.toThrow('occupied path');
+        expect(await media()).toEqual(['movie.MKV']);
+      });
+
+      it('refuses a source that has a second hard link', async () => {
+        const { sourcePath, args } = await setup();
+        await fsp.link(sourcePath, path.join(root, 'other-link'));
+        await expect(plugin(args)).rejects.toThrow('occupied path');
+        expect(await media()).toEqual(['movie.MKV']);
+      });
+
+      it('restores the old spelling when publication fails', async () => {
+        const { sourcePath, destinationPath, args } = await setup();
+        const realLink = fsp.link.bind(fsp);
+        jest.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+          if (to === destinationPath) throw new Error('injected publish failure');
+          return realLink(from, to);
+        });
+        await expect(plugin(args)).rejects.toThrow('injected publish failure');
+        expect(await media()).toEqual(['movie.MKV']);
+        await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+      });
+
+      it('keeps the aside across a crash between moving aside and publishing', async () => {
+        const { destinationPath, args } = await setup();
+        const realLink = fsp.link.bind(fsp);
+        let crashed = (): void => undefined;
+        const crash = new Promise<void>((resolve) => { crashed = resolve; });
+        jest.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+          if (to !== destinationPath) return realLink(from, to);
+          crashed();
+          return new Promise<void>(() => undefined); // the process never comes back
+        });
+        plugin(args);
+        await crash;
+
+        await expect(plugin(args)).rejects.toThrow('guarded original is missing');
+        expect(await media()).toEqual([]);
+        expect(await aside()).toBe('original');
+      });
+
+      it.each(['movie.MKV', 'movie.mkv'])('preserves a late %s arrival after moving aside', async (name) => {
+        const { sourcePath, args } = await setup();
+        const realRename = fsp.rename.bind(fsp);
+        jest.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+          await realRename(from, to);
+          if (from === sourcePath) await fsp.writeFile(path.join(root, name), 'late');
+        });
+        await expect(plugin(args)).rejects.toThrow('late arrival');
+        expect(await media()).toEqual([name]);
+        await expect(fsp.readFile(path.join(root, name), 'utf8')).resolves.toBe('late');
+        expect(await aside()).toBe('original');
+      });
+
+      it.each([
+        ['a new file under the old spelling', 'movie.MKV', 'late'],
+        ['same bytes on a new inode', 'movie.mkv', 'replacement'],
+      ])('preserves the aside when %s appears after publish', async (_label, name, bytes) => {
+        const { destinationPath, args } = await setup();
+        afterPublish(args, () => {
+          rmSync(destinationPath);
+          writeFileSync(path.join(root, name), bytes);
+        });
+        await expect(plugin(args)).rejects.toThrow('destination changed');
+        expect(await media()).toEqual([name]);
+        await expect(fsp.readFile(path.join(root, name), 'utf8')).resolves.toBe(bytes);
+        expect(await aside()).toBe('original');
+      });
+
+      it('preserves the aside when the published entry is respelled', async () => {
+        const { sourcePath, destinationPath, args } = await setup();
+        afterPublish(args, () => require('fs').renameSync(destinationPath, sourcePath));
+        await expect(plugin(args)).rejects.toThrow('late arrival');
+        expect(await media()).toEqual(['movie.MKV']);
+        expect(await aside()).toBe('original');
+        expect(args.variables.user.replaceResult).toBeUndefined();
+      });
+    });
+
+    onExactVolume('on a case-sensitive volume', () => {
+      it('replaces when the other spelling is genuinely absent', async () => {
+        const { args } = await setup();
+        await plugin(args);
+        expect(await media()).toEqual(['movie.mkv']);
+      });
+
+      it.each([
+        ['distinct file', async (_source: string, destination: string) => fsp.writeFile(destination, 'occupant')],
+        ['hard link', async (source: string, destination: string) => fsp.link(source, destination)],
+        ['symlink', async (source: string, destination: string) => fsp.symlink(source, destination)],
+      ])('refuses a %s at the other spelling', async (_label, occupy) => {
+        const { sourcePath, destinationPath, args } = await setup();
+        await occupy(sourcePath, destinationPath);
+        const before = await fsp.lstat(destinationPath);
+
+        await expect(plugin(args)).rejects.toThrow('occupied path');
+
+        expect(await media()).toEqual(['movie.MKV', 'movie.mkv']);
+        expect((await fsp.lstat(destinationPath)).ino).toBe(before.ino);
+        await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('original');
+      });
+
+      it('preserves the aside when the old spelling arrives after publish', async () => {
+        const { sourcePath, destinationPath, args } = await setup();
+        afterPublish(args, () => writeFileSync(sourcePath, 'late'));
+        await expect(plugin(args)).rejects.toThrow('late arrival');
+        await expect(fsp.readFile(sourcePath, 'utf8')).resolves.toBe('late');
+        await expect(fsp.readFile(destinationPath, 'utf8')).resolves.toBe('replacement');
+        expect(await aside()).toBe('original');
+      });
     });
   });
 });
